@@ -84,6 +84,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "system_timer", .file = "src/system_timer.zig" },
         .{ .name = "stepper_driver", .file = "src/stepper_driver.zig" },
         .{ .name = "stepper_driver_dumb", .file = "src/stepper_driver_dumb.zig" },
+        .{ .name = "tmc2209", .file = "src/tmc2209.zig" },
         .{ .name = "usb-hid", .file = "src/usb_hid.zig" },
         .{ .name = "usb-cdc", .file = "src/usb_cdc.zig" },
         .{ .name = "usb-raw-echo", .file = "src/usb_raw_echo.zig" },

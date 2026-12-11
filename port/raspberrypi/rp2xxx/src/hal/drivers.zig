@@ -11,6 +11,7 @@ const drivers = microzig.drivers.base;
 const time = microzig.drivers.time;
 
 const DatagramDevice = drivers.DatagramDevice;
+const StreamDevice = drivers.StreamDevice;
 const Digital_IO = drivers.Digital_IO;
 const ClockDevice = drivers.ClockDevice;
 const I2CError = drivers.I2C_Device.Error;
@@ -246,6 +247,81 @@ pub const I2C_Device = struct {
     ) I2CError!void {
         const dev: *I2C_Device = @ptrCast(@alignCast(dd));
         return dev.writev_then_readv(address, write_chunks, read_chunks);
+    }
+};
+
+///
+/// A stream device attached to a UART.
+///
+/// NOTE: Route the UART's pins (`set_function(.uart)`) before calling
+///       `uart.apply()`. While the RX pin is unrouted the receiver sees a
+///       low line, latches a break and the next read fails with it.
+///
+pub const UART_StreamDevice = struct {
+    pub const WriteError = StreamDevice.WriteError;
+    pub const ReadError = StreamDevice.ReadError;
+
+    uart: hal.uart.UART,
+
+    /// Timeout for each read or write call, null waits forever.
+    timeout: ?mdf.time.Duration = null,
+
+    pub fn init(uart: hal.uart.UART, timeout: ?mdf.time.Duration) UART_StreamDevice {
+        return .{
+            .uart = uart,
+            .timeout = timeout,
+        };
+    }
+
+    pub fn stream_device(dev: *UART_StreamDevice) StreamDevice {
+        return .{
+            .ptr = dev,
+            .vtable = &vtable,
+        };
+    }
+
+    fn deadline(dev: UART_StreamDevice) mdf.time.Deadline {
+        return .init_relative(hal.time.get_time_since_boot(), dev.timeout);
+    }
+
+    pub fn writev(dev: UART_StreamDevice, chunks: []const []const u8) WriteError!usize {
+        return dev.uart.writev_blocking(chunks, dev.deadline());
+    }
+
+    /// Fills every chunk, or fails. A receive error clears the UART's error
+    /// flags (the bad byte has already been popped from the FIFO) so the
+    /// next read can succeed.
+    pub fn readv(dev: UART_StreamDevice, chunks: []const []u8) ReadError!usize {
+        dev.uart.readv_blocking(chunks, dev.deadline()) catch |err| switch (err) {
+            error.Timeout => return error.Timeout,
+            error.OverrunError,
+            error.BreakError,
+            error.ParityError,
+            error.FramingError,
+            => {
+                std.log.debug("uart{}: {t}", .{ @backingInt(dev.uart), err });
+                dev.uart.clear_errors();
+                return error.IoError;
+            },
+        };
+        return microzig.utilities.SliceVector([]u8).init(chunks).size();
+    }
+
+    const vtable = StreamDevice.VTable{
+        .connect_fn = null,
+        .disconnect_fn = null,
+        .writev_fn = writev_fn,
+        .readv_fn = readv_fn,
+    };
+
+    fn writev_fn(dd: *anyopaque, chunks: []const []const u8) WriteError!usize {
+        const dev: *UART_StreamDevice = @ptrCast(@alignCast(dd));
+        return dev.writev(chunks);
+    }
+
+    fn readv_fn(dd: *anyopaque, chunks: [][]u8) ReadError!usize {
+        const dev: *UART_StreamDevice = @ptrCast(@alignCast(dd));
+        return dev.readv(chunks);
     }
 };
 
