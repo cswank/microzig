@@ -73,23 +73,28 @@ pub fn main() !void {
         .{ "direction", check_direction },
     };
 
-    var failed: u32 = 0;
-    inline for (checks) |c| {
-        if (c[1]()) |_| {
-            std.log.info("PASS {s}", .{c[0]});
-        } else |err| {
-            std.log.err("FAIL {s}: {t}", .{ c[0], err });
-            failed += 1;
+    // Repeats, so a serial terminal opened after flashing still sees a run.
+    var run_number: u32 = 1;
+    while (true) : (run_number += 1) {
+        std.log.info("--- TMC2209 self-test, run {} ---", .{run_number});
+        var failed: u32 = 0;
+        inline for (checks) |c| {
+            if (c[1]()) |_| {
+                std.log.info("PASS {s}", .{c[0]});
+            } else |err| {
+                std.log.err("FAIL {s}: {t}", .{ c[0], err });
+                failed += 1;
+            }
         }
-    }
-    driver.set_velocity(0) catch {};
+        driver.set_velocity(0) catch {};
 
-    if (failed == 0) {
-        std.log.info("all {} checks passed", .{checks.len});
-    } else {
-        std.log.err("{} of {} checks failed", .{ failed, checks.len });
+        if (failed == 0) {
+            std.log.info("all {} checks passed", .{checks.len});
+        } else {
+            std.log.err("{} of {} checks failed", .{ failed, checks.len });
+        }
+        time.sleep_ms(10_000);
     }
-    while (true) time.sleep_ms(1000);
 }
 
 fn check_version() !void {
@@ -182,7 +187,7 @@ fn check_standstill() !void {
 /// oscillator is only roughly 12 MHz, so this allows 15% and logs the
 /// clock it implies (pass it as `fclk` to make speeds exact).
 fn check_speed() !void {
-    const speed = 800; // microsteps/s
+    const speed = 5120; // microsteps/s, 6 rpm on a 200-step motor
     const counted = try run(speed);
     const ratio = counted / speed;
     std.log.info("  {d:.0} microsteps/s for {d}, clock ~{d:.2} MHz", .{ counted, speed, 12 * ratio });
@@ -191,8 +196,8 @@ fn check_speed() !void {
 
 /// A negative velocity counts MSCNT the other way.
 fn check_direction() !void {
-    const forward = try run(400);
-    const reverse = try run(-400);
+    const forward = try run(2560);
+    const reverse = try run(-2560);
     if (std.math.sign(forward) == std.math.sign(reverse)) {
         std.log.err("  MSCNT moved {d:.0}/s and {d:.0}/s", .{ forward, reverse });
         return error.SameDirection;
@@ -212,7 +217,8 @@ fn run(speed: f32) !f32 {
     if (status.stst) return error.NotMoving;
     if (status.ola or status.olb) std.log.warn("  open load: is the motor connected?", .{});
 
-    // Sample often enough that MSCNT never moves half a wrap between reads.
+    // Sample often enough that MSCNT never moves half a wrap between reads:
+    // at 5120 microsteps/s that allows 100 ms per read.
     const start = time.get_time_since_boot();
     var last = (try driver.read(TMC2209.MSCNT)).position;
     var total: i32 = 0;
